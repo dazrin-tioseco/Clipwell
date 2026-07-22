@@ -55,7 +55,10 @@ Get-File $asset.browser_download_url $wZip
 $wDir = Join-Path $tmp "whisper"
 Remove-Item -Recurse -Force $wDir -ErrorAction SilentlyContinue
 Expand-Archive -Path $wZip -DestinationPath $wDir -Force
-$wExe = Get-ChildItem -Path $wDir -Recurse -Include "whisper-cli.exe", "main.exe" | Select-Object -First 1
+# Prefer the real CLI (whisper-cli.exe); only fall back to the legacy `main.exe`
+# stub if it's genuinely absent — never let `main` win by sort order.
+$wExe = Get-ChildItem -Path $wDir -Recurse -Filter "whisper-cli.exe" | Select-Object -First 1
+if (-not $wExe) { $wExe = Get-ChildItem -Path $wDir -Recurse -Filter "main.exe" | Select-Object -First 1 }
 if (-not $wExe) { throw "whisper-cli.exe not found in the downloaded archive." }
 Copy-Item $wExe.FullName (Join-Path $bin "whisper-cli-$triple.exe") -Force
 # whisper.cpp ships shared DLLs (ggml*, whisper, SDL2) — keep them beside the exe.

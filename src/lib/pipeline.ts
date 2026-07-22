@@ -1,6 +1,6 @@
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 
 export interface MediaInfo {
   name: string;
@@ -68,6 +68,52 @@ export function onTranscribeProgress(cb: (pct: number) => void): Promise<Unliste
 /** Fires when the pipeline moves between stages. */
 export function onStage(cb: (stage: Stage) => void): Promise<UnlistenFn> {
   return listen<Stage>("pipeline:stage", (e) => cb(e.payload));
+}
+
+// --- export -----------------------------------------------------------------
+
+export interface ExportParams {
+  srcPath: string;
+  outPath: string;
+  start: number;
+  end: number;
+  width: number;
+  height: number;
+  position: number; // 0..1 crop position
+  captions: boolean;
+  words: Word[];
+  highlightColor: string; // "#RRGGBB"
+  fontScale: number;
+}
+
+export async function exportClip(params: ExportParams): Promise<string> {
+  return await invoke<string>("export_clip", { params });
+}
+
+export function onExportProgress(cb: (pct: number) => void): Promise<UnlistenFn> {
+  return listen<number>("export:progress", (e) => cb(e.payload));
+}
+
+/** Native "save as" dialog for the exported MP4. */
+export async function pickSavePath(defaultName: string): Promise<string | null> {
+  const selected = await save({
+    defaultPath: defaultName,
+    filters: [{ name: "Video", extensions: ["mp4"] }],
+  });
+  return selected ?? null;
+}
+
+/** Flatten every word across the transcript's segments, in order. */
+export function allWords(t: Transcript): Word[] {
+  return t.segments.flatMap((s) => s.words);
+}
+
+/** The word (if any) being spoken at time `t`, for live caption preview. */
+export function activeWordIndex(words: Word[], t: number): number {
+  for (let i = 0; i < words.length; i++) {
+    if (t >= words[i].start && t < words[i].end) return i;
+  }
+  return -1;
 }
 
 // --- formatting helpers -----------------------------------------------------

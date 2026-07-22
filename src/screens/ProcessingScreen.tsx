@@ -14,9 +14,11 @@ type Phase = "extracting-audio" | "transcribing" | "done" | "error";
 export default function ProcessingScreen({
   media,
   onBack,
+  onEdit,
 }: {
   media: MediaInfo;
   onBack: () => void;
+  onEdit: (transcript: Transcript) => void;
 }) {
   const [phase, setPhase] = useState<Phase>("extracting-audio");
   const [pct, setPct] = useState(0);
@@ -123,13 +125,8 @@ export default function ProcessingScreen({
               <button className="btn" onClick={onBack}>
                 Start over
               </button>
-              <button
-                className="btn primary"
-                onClick={() =>
-                  setError("Highlight detection + editing arrive in Phases 2–3.")
-                }
-              >
-                Find highlights <ArrowRightIcon size={15} />
+              <button className="btn primary" onClick={() => onEdit(transcript)}>
+                Edit clip <ArrowRightIcon size={15} />
               </button>
             </div>
           </>

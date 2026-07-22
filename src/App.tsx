@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import ImportScreen from "./screens/ImportScreen";
 import ProcessingScreen from "./screens/ProcessingScreen";
-import type { MediaInfo } from "./lib/pipeline";
+import EditorScreen from "./screens/EditorScreen";
+import type { MediaInfo, Transcript } from "./lib/pipeline";
 import { FilmIcon, SunIcon, MoonIcon } from "./components/icons";
 
 type Theme = "dark" | "light";
@@ -9,10 +10,36 @@ type Theme = "dark" | "light";
 export default function App() {
   const [theme, setTheme] = useState<Theme>("dark");
   const [media, setMedia] = useState<MediaInfo | null>(null);
+  const [transcript, setTranscript] = useState<Transcript | null>(null);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
+
+  function reset() {
+    setTranscript(null);
+    setMedia(null);
+  }
+
+  let stage = "Phase 2 · editor";
+  let screen;
+  if (!media) {
+    stage = "Phase 1 · transcription";
+    screen = <ImportScreen onImported={setMedia} />;
+  } else if (!transcript) {
+    stage = "Phase 1 · transcription";
+    screen = (
+      <ProcessingScreen media={media} onBack={reset} onEdit={setTranscript} />
+    );
+  } else {
+    screen = (
+      <EditorScreen
+        media={media}
+        transcript={transcript}
+        onBack={() => setTranscript(null)}
+      />
+    );
+  }
 
   return (
     <div className="stage">
@@ -38,14 +65,10 @@ export default function App() {
           </div>
         </div>
 
-        {media ? (
-          <ProcessingScreen media={media} onBack={() => setMedia(null)} />
-        ) : (
-          <ImportScreen onImported={setMedia} />
-        )}
+        {screen}
       </div>
 
-      <p className="credit">Phase 1 · transcription</p>
+      <p className="credit">{stage}</p>
     </div>
   );
 }

@@ -79,3 +79,35 @@ export function SparklesIcon({ size = 16, className }: IconProps) {
     </svg>
   );
 }
+
+export function PlayIcon({ size = 16, className }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" className={className} aria-hidden="true">
+      <path fill="currentColor" d="M8 5v14l11-7z" />
+    </svg>
+  );
+}
+
+export function PauseIcon({ size = 16, className }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" className={className} aria-hidden="true">
+      <path fill="currentColor" d="M7 5h3v14H7zM14 5h3v14h-3z" />
+    </svg>
+  );
+}
+
+export function DownloadIcon({ size = 16, className }: IconProps) {
+  return (
+    <svg {...base(size)} className={className} aria-hidden="true">
+      <path d="M12 4v10m-4-4 4 4 4-4M5 20h14" />
+    </svg>
+  );
+}
+
+export function BackIcon({ size = 16, className }: IconProps) {
+  return (
+    <svg {...base(size)} className={className} aria-hidden="true">
+      <path d="M14 6l-6 6 6 6" />
+    </svg>
+  );
+}

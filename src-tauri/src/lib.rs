@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, Manager};
@@ -6,7 +6,7 @@ use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
 
 // ---------------------------------------------------------------------------
-// Types shared with the front-end (serde -> JSON).
+// Types shared with the front-end (serde <-> JSON).
 // ---------------------------------------------------------------------------
 
 #[derive(Serialize, Clone)]
@@ -42,9 +42,31 @@ struct Transcript {
     segments: Vec<Segment>,
 }
 
+#[derive(Deserialize, Clone)]
+struct CaptionWord {
+    start: f64,
+    end: f64,
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportParams {
+    src_path: String,
+    out_path: String,
+    start: f64,
+    end: f64,
+    width: u32,
+    height: u32,
+    position: f64, // 0..1 crop position along the cropped axis
+    captions: bool,
+    words: Vec<CaptionWord>,
+    highlight_color: String, // "#RRGGBB"
+    font_scale: f64,         // ~0.7..1.4
+}
+
 // ---------------------------------------------------------------------------
 // probe_media — real container metadata via bundled ffprobe.
-// Falls back to name + size if ffprobe isn't present, so import never breaks.
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
@@ -73,17 +95,9 @@ async fn probe_media(app: AppHandle, path: String) -> Result<MediaInfo, String> 
 
     if let Ok(cmd) = app.shell().sidecar("ffprobe") {
         let args = [
-            "-v",
-            "error",
-            "-select_streams",
-            "v:0",
-            "-show_entries",
-            "stream=width,height,avg_frame_rate,codec_name",
-            "-show_entries",
-            "format=duration",
-            "-of",
-            "json",
-            &path,
+            "-v", "error", "-select_streams", "v:0", "-show_entries",
+            "stream=width,height,avg_frame_rate,codec_name", "-show_entries",
+            "format=duration", "-of", "json", &path,
         ];
         if let Ok(out) = cmd.args(args).output().await {
             if out.status.success() {
@@ -179,7 +193,6 @@ async fn transcribe(
         ));
     }
 
-    // whisper-cli writes <out_base>.json next to the audio.
     let audio = Path::new(&audio_path);
     let out_base = audio.with_extension("");
     let out_base_str = out_base.to_string_lossy().to_string();
@@ -194,15 +207,8 @@ async fn transcribe(
 
     let (mut rx, _child) = cmd
         .args([
-            "-m",
-            &model.to_string_lossy(),
-            "-f",
-            &audio_path,
-            "-oj",
-            "-of",
-            &out_base_str,
-            "-pp",
-            "--split-on-word",
+            "-m", &model.to_string_lossy(), "-f", &audio_path, "-oj", "-of", &out_base_str,
+            "-pp", "--split-on-word",
         ])
         .spawn()
         .map_err(|e| format!("whisper-cli failed to start: {e}"))?;
@@ -239,8 +245,6 @@ async fn transcribe(
     Ok(transcript)
 }
 
-/// Pull a percentage out of a whisper.cpp progress line, e.g.
-/// "whisper_print_progress_callback: progress = 42%".
 fn parse_progress(line: &str) -> Option<u32> {
     let idx = line.find("progress =")?;
     let rest = &line[idx + "progress =".len()..];
@@ -248,16 +252,11 @@ fn parse_progress(line: &str) -> Option<u32> {
     digits.parse::<u32>().ok()
 }
 
-/// Parse whisper.cpp `-oj` output into our transcript shape. Times in the
-/// JSON are milliseconds under `offsets`; we convert to seconds.
 fn parse_whisper_json(raw: &[u8]) -> Result<Transcript, String> {
     let json: serde_json::Value =
         serde_json::from_slice(raw).map_err(|e| format!("Transcript JSON was malformed: {e}"))?;
 
-    let language = json["result"]["language"]
-        .as_str()
-        .unwrap_or("en")
-        .to_string();
+    let language = json["result"]["language"].as_str().unwrap_or("en").to_string();
 
     let mut segments = Vec::new();
     if let Some(items) = json["transcription"].as_array() {
@@ -266,7 +265,6 @@ fn parse_whisper_json(raw: &[u8]) -> Result<Transcript, String> {
             let end = item["offsets"]["to"].as_f64().unwrap_or(0.0) / 1000.0;
             let text = item["text"].as_str().unwrap_or("").trim().to_string();
 
-            // Best-effort word timings from token offsets when present.
             let mut words = Vec::new();
             if let Some(tokens) = item["tokens"].as_array() {
                 for tok in tokens {
@@ -292,6 +290,226 @@ fn parse_whisper_json(raw: &[u8]) -> Result<Transcript, String> {
 }
 
 // ---------------------------------------------------------------------------
+// export_clip — trim + 9:16 crop + burned karaoke captions -> MP4.
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+async fn export_clip(app: AppHandle, params: ExportParams) -> Result<String, String> {
+    let dur = (params.end - params.start).max(0.1);
+    let (cw, ch, cx, cy) = compute_crop(params.width, params.height, params.position);
+
+    let temp = std::env::temp_dir();
+    let mut vf = format!("crop={cw}:{ch}:{cx}:{cy},scale=1080:1920:flags=lanczos");
+
+    if params.captions && !params.words.is_empty() {
+        let rel: Vec<CaptionWord> = params
+            .words
+            .iter()
+            .filter(|w| w.end > params.start && w.start < params.end)
+            .map(|w| CaptionWord {
+                start: w.start.max(params.start) - params.start,
+                end: w.end.min(params.end) - params.start,
+                text: w.text.clone(),
+            })
+            .collect();
+
+        if !rel.is_empty() {
+            let ass = build_ass(&rel, &params.highlight_color, params.font_scale);
+            let ass_path = temp.join("clipwell_captions.ass");
+            fs::write(&ass_path, ass).map_err(|e| format!("Couldn't write captions: {e}"))?;
+            vf.push_str(",subtitles=clipwell_captions.ass");
+        }
+    }
+
+    let cmd = app
+        .shell()
+        .sidecar("ffmpeg")
+        .map_err(|e| format!("Couldn't locate the bundled ffmpeg: {e}"))?
+        .current_dir(&temp);
+
+    let (mut rx, _child) = cmd
+        .args([
+            "-y",
+            "-ss", &format!("{}", params.start),
+            "-i", &params.src_path,
+            "-t", &format!("{}", dur),
+            "-vf", &vf,
+            "-c:v", "libx264",
+            "-preset", "veryfast",
+            "-crf", "20",
+            "-pix_fmt", "yuv420p",
+            "-c:a", "aac",
+            "-b:a", "160k",
+            "-movflags", "+faststart",
+            &params.out_path,
+        ])
+        .spawn()
+        .map_err(|e| format!("ffmpeg failed to start: {e}"))?;
+
+    let mut tail = String::new();
+    while let Some(event) = rx.recv().await {
+        match event {
+            CommandEvent::Stderr(bytes) => {
+                let line = String::from_utf8_lossy(&bytes);
+                if let Some(t) = parse_ffmpeg_time(&line) {
+                    let pct = ((t / dur) * 100.0).clamp(0.0, 100.0) as u32;
+                    app.emit("export:progress", pct).ok();
+                }
+                tail.push_str(&line);
+                if tail.len() > 4000 {
+                    tail = tail.split_off(tail.len() - 2000);
+                }
+            }
+            CommandEvent::Terminated(payload) => {
+                if payload.code != Some(0) {
+                    return Err(format!("ffmpeg export failed: {}", tail.trim()));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    app.emit("export:progress", 100u32).ok();
+    Ok(params.out_path.clone())
+}
+
+/// Compute an even-numbered 9:16 crop rectangle and its offset.
+fn compute_crop(w: u32, h: u32, pos: f64) -> (u32, u32, u32, u32) {
+    let target = 9.0 / 16.0;
+    let src = w as f64 / h as f64;
+    let pos = pos.clamp(0.0, 1.0);
+    let even = |n: u32| n & !1;
+
+    if src > target {
+        // Wider than 9:16 — crop the width.
+        let ch = even(h);
+        let mut cw = even((h as f64 * target).round() as u32);
+        if cw > w {
+            cw = even(w);
+        }
+        let cx = even((((w - cw) as f64) * pos).round() as u32);
+        (cw, ch, cx, 0)
+    } else {
+        // Taller/narrower than 9:16 — crop the height.
+        let cw = even(w);
+        let mut ch = even((w as f64 / target).round() as u32);
+        if ch > h {
+            ch = even(h);
+        }
+        let cy = even((((h - ch) as f64) * pos).round() as u32);
+        (cw, ch, 0, cy)
+    }
+}
+
+fn parse_ffmpeg_time(line: &str) -> Option<f64> {
+    let idx = line.find("time=")?;
+    let rest = &line[idx + 5..];
+    let ts: String = rest.chars().skip_while(|c| c.is_whitespace())
+        .take_while(|c| !c.is_whitespace()).collect();
+    let parts: Vec<&str> = ts.split(':').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let h: f64 = parts[0].parse().ok()?;
+    let m: f64 = parts[1].parse().ok()?;
+    let s: f64 = parts[2].parse().ok()?;
+    Some(h * 3600.0 + m * 60.0 + s)
+}
+
+fn ass_time(t: f64) -> String {
+    let cs = (t.max(0.0) * 100.0).round() as u64;
+    let h = cs / 360000;
+    let m = (cs % 360000) / 6000;
+    let s = (cs % 6000) / 100;
+    let c = cs % 100;
+    format!("{h}:{m:02}:{s:02}.{c:02}")
+}
+
+/// "#RRGGBB" -> ASS "&HBBGGRR&".
+fn hex_to_ass(hex: &str) -> String {
+    let h = hex.trim_start_matches('#');
+    if h.len() != 6 || !h.chars().all(|c| c.is_ascii_hexdigit()) {
+        return "&H0033D6E0&".to_string();
+    }
+    format!(
+        "&H00{}{}{}&",
+        h[4..6].to_uppercase(),
+        h[2..4].to_uppercase(),
+        h[0..2].to_uppercase()
+    )
+}
+
+/// Build a karaoke .ass file: short bottom-centered lines whose words fill
+/// with the highlight colour as they're spoken (native ASS `\k`).
+fn build_ass(words: &[CaptionWord], highlight_hex: &str, font_scale: f64) -> String {
+    let font_size = (58.0 * font_scale).round().max(20.0) as u32;
+    let outline = (3.0 * font_scale).round().max(1.0) as u32;
+    let primary = hex_to_ass(highlight_hex); // sung colour
+    let secondary = "&H00FFFFFF&"; // unsung colour (white)
+
+    let mut ass = String::new();
+    ass.push_str("[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n");
+    ass.push_str("[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n");
+    ass.push_str(&format!(
+        "Style: Karaoke,Arial,{font_size},{primary},{secondary},&H00000000&,&H64000000&,-1,0,0,0,100,100,0,0,1,{outline},1,2,80,80,260,1\n\n"
+    ));
+    ass.push_str("[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n");
+
+    for line in chunk_lines(words) {
+        let first = line[0];
+        let last = *line.last().unwrap();
+        let line_start = words[first].start;
+        let line_end = words[last].end.max(line_start + 0.1);
+
+        let mut text = String::new();
+        let mut prev_end = line_start;
+        for &i in &line {
+            let w = &words[i];
+            let k = (((w.end - prev_end) * 100.0).round().max(0.0)) as u64;
+            prev_end = w.end;
+            let safe = w.text.replace('{', "(").replace('}', ")").replace('\n', " ");
+            text.push_str(&format!("{{\\k{k}}}{} ", safe.trim()));
+        }
+
+        ass.push_str(&format!(
+            "Dialogue: 0,{},{},Karaoke,,0,0,0,,{}\n",
+            ass_time(line_start),
+            ass_time(line_end),
+            text.trim_end()
+        ));
+    }
+
+    ass
+}
+
+/// Group words into short caption lines (by count, length, or a speech gap).
+fn chunk_lines(words: &[CaptionWord]) -> Vec<Vec<usize>> {
+    let mut lines: Vec<Vec<usize>> = Vec::new();
+    let mut cur: Vec<usize> = Vec::new();
+    let mut chars = 0usize;
+
+    for (i, w) in words.iter().enumerate() {
+        let gap = if let Some(&p) = cur.last() {
+            w.start - words[p].end
+        } else {
+            0.0
+        };
+        let wlen = w.text.trim().len() + 1;
+
+        if !cur.is_empty() && (cur.len() >= 5 || chars + wlen > 22 || gap > 0.6) {
+            lines.push(std::mem::take(&mut cur));
+            chars = 0;
+        }
+        cur.push(i);
+        chars += wlen;
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
+    }
+    lines
+}
+
+// ---------------------------------------------------------------------------
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -301,7 +519,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             probe_media,
             extract_audio,
-            transcribe
+            transcribe,
+            export_clip
         ])
         .run(tauri::generate_context!())
         .expect("error while running Clipwell");

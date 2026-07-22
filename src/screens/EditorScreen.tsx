@@ -1,0 +1,344 @@
+import { useMemo, useRef, useState, type PointerEvent } from "react";
+import {
+  fileSrc,
+  allWords,
+  exportClip,
+  onExportProgress,
+  pickSavePath,
+  formatTimecode,
+} from "../lib/pipeline";
+import type { MediaInfo, Transcript } from "../lib/pipeline";
+import {
+  PlayIcon,
+  PauseIcon,
+  DownloadIcon,
+  BackIcon,
+} from "../components/icons";
+
+const HIGHLIGHTS = ["#79ec7f", "#33d6e0", "#ffd36a", "#ff8fb0", "#ffffff"];
+
+export default function EditorScreen({
+  media,
+  transcript,
+  onBack,
+}: {
+  media: MediaInfo;
+  transcript: Transcript;
+  onBack: () => void;
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const words = useMemo(() => allWords(transcript), [transcript]);
+
+  const duration = media.duration_secs ?? 0;
+  const [current, setCurrent] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [inPt, setInPt] = useState(0);
+  const [outPt, setOutPt] = useState(Math.min(duration || 60, 60));
+  const [cropPos, setCropPos] = useState(0.5);
+  const [captionsOn, setCaptionsOn] = useState(true);
+  const [color, setColor] = useState(HIGHLIGHTS[0]);
+  const [fontScale, setFontScale] = useState(1);
+
+  const [exporting, setExporting] = useState(false);
+  const [pct, setPct] = useState(0);
+  const [done, setDone] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [drag, setDrag] = useState<null | "in" | "out">(null);
+
+  const dur = duration || outPt || 1;
+  const toPct = (t: number) => `${(Math.min(t, dur) / dur) * 100}%`;
+
+  // crop overlay geometry (fraction of displayed video width)
+  const srcAspect = media.width && media.height ? media.width / media.height : 16 / 9;
+  const target = 9 / 16;
+  const fracW = srcAspect > target ? target / srcAspect : 1;
+  const leftFrac = (1 - fracW) * cropPos;
+
+  function seek(t: number) {
+    const v = videoRef.current;
+    if (!v) return;
+    v.currentTime = Math.max(0, Math.min(t, dur));
+  }
+
+  function togglePlay() {
+    const v = videoRef.current;
+    if (!v) return;
+    if (v.paused) {
+      if (v.currentTime < inPt || v.currentTime >= outPt) v.currentTime = inPt;
+      void v.play();
+    } else {
+      v.pause();
+    }
+  }
+
+  // stop playback at the out point so preview matches the clip
+  function onTimeUpdate() {
+    const v = videoRef.current;
+    if (!v) return;
+    if (v.currentTime >= outPt) {
+      v.pause();
+      v.currentTime = outPt;
+    }
+    setCurrent(v.currentTime);
+  }
+
+  function frac(clientX: number): number {
+    const el = trackRef.current;
+    if (!el) return 0;
+    const r = el.getBoundingClientRect();
+    return Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+  }
+
+  function onHandleMove(e: PointerEvent<HTMLDivElement>) {
+    if (!drag) return;
+    const t = frac(e.clientX) * dur;
+    if (drag === "in") setInPt(Math.min(t, outPt - 0.3));
+    else setOutPt(Math.max(t, inPt + 0.3));
+  }
+
+  const currentSeg = transcript.segments.find((s) => current >= s.start && current < s.end);
+
+  async function doExport() {
+    if (!media.width || !media.height) {
+      setError("Missing video dimensions — can't compute the vertical crop.");
+      return;
+    }
+    const base = media.name.replace(/\.[^.]+$/, "");
+    const outPath = await pickSavePath(`${base}-clip.mp4`);
+    if (!outPath) return;
+
+    setError(null);
+    setDone(null);
+    setExporting(true);
+    setPct(0);
+    const un = await onExportProgress(setPct);
+    try {
+      const saved = await exportClip({
+        srcPath: media.path,
+        outPath,
+        start: inPt,
+        end: outPt,
+        width: media.width,
+        height: media.height,
+        position: cropPos,
+        captions: captionsOn,
+        words,
+        highlightColor: color,
+        fontScale,
+      });
+      setDone(saved);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      un();
+      setExporting(false);
+    }
+  }
+
+  const clipLen = Math.max(0, outPt - inPt);
+
+  return (
+    <div className="editor">
+      <div className="ed-top">
+        <main className="ed-main">
+          <div className="videobox">
+            <video
+              ref={videoRef}
+              src={fileSrc(media.path)}
+              onTimeUpdate={onTimeUpdate}
+              onPlay={() => setPlaying(true)}
+              onPause={() => setPlaying(false)}
+              onClick={togglePlay}
+            />
+            {fracW < 1 && (
+              <>
+                <div className="crop-shade" style={{ left: 0, width: `${leftFrac * 100}%` }} />
+                <div
+                  className="crop-shade"
+                  style={{ right: 0, width: `${(1 - leftFrac - fracW) * 100}%` }}
+                />
+                <div
+                  className="crop-frame"
+                  style={{ left: `${leftFrac * 100}%`, width: `${fracW * 100}%` }}
+                />
+              </>
+            )}
+            {captionsOn && currentSeg && (
+              <div className="cap-live">
+                {currentSeg.words.length > 0 ? (
+                  currentSeg.words.map((w, i) => {
+                    const active = current >= w.start && current < w.end;
+                    return (
+                      <span key={i} className={active ? "hl" : ""} style={active ? { color } : undefined}>
+                        {w.text}{" "}
+                      </span>
+                    );
+                  })
+                ) : (
+                  <span>{currentSeg.text}</span>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="transport">
+            <span className="tc">{formatTimecode(current)}</span>
+            <button className="play" onClick={togglePlay} aria-label={playing ? "Pause" : "Play"}>
+              {playing ? <PauseIcon size={17} /> : <PlayIcon size={17} />}
+            </button>
+            <span className="tc">{formatTimecode(dur)}</span>
+          </div>
+        </main>
+
+        <aside className="ed-inspector">
+          <p className="lbl">Captions</p>
+          <div className="ins-group">
+            <div className="toggle-row">
+              <span style={{ fontSize: 13 }}>Karaoke captions</span>
+              <button className={"btn" + (captionsOn ? " primary" : "")} onClick={() => setCaptionsOn((v) => !v)}>
+                {captionsOn ? "On" : "Off"}
+              </button>
+            </div>
+            {words.length === 0 && (
+              <p className="sub" style={{ fontSize: 11 }}>
+                No word timings in this transcript — captions will be skipped.
+              </p>
+            )}
+          </div>
+
+          <p className="lbl">Highlight color</p>
+          <div className="ins-group swatches">
+            {HIGHLIGHTS.map((c) => (
+              <button
+                key={c}
+                className={"sw" + (c === color ? " on" : "")}
+                style={{ background: c }}
+                onClick={() => setColor(c)}
+                aria-label={`Highlight ${c}`}
+              />
+            ))}
+          </div>
+
+          <div className="ins-group">
+            <div className="rl">
+              <span>Caption size</span>
+              <span>{Math.round(fontScale * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              min={0.7}
+              max={1.4}
+              step={0.05}
+              value={fontScale}
+              onChange={(e) => setFontScale(Number(e.target.value))}
+            />
+          </div>
+
+          <p className="lbl">Reframe (9:16)</p>
+          <div className="ins-group">
+            <div className="seg-row" style={{ marginBottom: 8 }}>
+              <button className={"btn" + (cropPos === 0 ? " primary" : "")} onClick={() => setCropPos(0)}>
+                Left
+              </button>
+              <button className={"btn" + (cropPos === 0.5 ? " primary" : "")} onClick={() => setCropPos(0.5)}>
+                Center
+              </button>
+              <button className={"btn" + (cropPos === 1 ? " primary" : "")} onClick={() => setCropPos(1)}>
+                Right
+              </button>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.01}
+              value={cropPos}
+              onChange={(e) => setCropPos(Number(e.target.value))}
+              disabled={fracW >= 1}
+            />
+          </div>
+
+          <div className="ins-group">
+            {exporting ? (
+              <>
+                <div className="rl">
+                  <span>Exporting…</span>
+                  <span>{pct}%</span>
+                </div>
+                <div className="bar">
+                  <i style={{ width: `${Math.max(3, pct)}%` }} />
+                </div>
+              </>
+            ) : (
+              <button className="btn primary" style={{ width: "100%", justifyContent: "center" }} onClick={doExport}>
+                <DownloadIcon size={15} /> Export clip
+              </button>
+            )}
+          </div>
+
+          {done && (
+            <p className="ok">
+              Saved to {done}
+            </p>
+          )}
+          {error && <p className="err">{error}</p>}
+        </aside>
+      </div>
+
+      <div className="timeline-wrap">
+        <div className="tl-toolbar">
+          <button className="btn icon ghost" onClick={onBack} aria-label="Back to transcript">
+            <BackIcon size={16} />
+          </button>
+          <button className="btn" onClick={() => setInPt(current)}>
+            Set in
+          </button>
+          <button className="btn" onClick={() => setOutPt(Math.max(current, inPt + 0.3))}>
+            Set out
+          </button>
+          <span className="hint">drag the aqua handles to trim</span>
+          <span className="tc">
+            {formatTimecode(inPt)} – {formatTimecode(outPt)} · {clipLen.toFixed(1)}s
+          </span>
+        </div>
+
+        <div
+          className="tl-track"
+          ref={trackRef}
+          onPointerDown={(e) => {
+            if (drag) return;
+            seek(frac(e.clientX) * dur);
+          }}
+        >
+          <div className="tl-trim" style={{ left: 0, width: toPct(inPt) }} />
+          <div className="tl-trim" style={{ right: 0, left: toPct(outPt) }} />
+          <div className="tl-selection" style={{ left: toPct(inPt), width: `${((outPt - inPt) / dur) * 100}%` }} />
+          <div className="tl-playhead" style={{ left: toPct(current) }} />
+          <div
+            className="tl-handle"
+            style={{ left: toPct(inPt) }}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              (e.target as HTMLElement).setPointerCapture(e.pointerId);
+              setDrag("in");
+            }}
+            onPointerMove={onHandleMove}
+            onPointerUp={() => setDrag(null)}
+          />
+          <div
+            className="tl-handle"
+            style={{ left: toPct(outPt) }}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              (e.target as HTMLElement).setPointerCapture(e.pointerId);
+              setDrag("out");
+            }}
+            onPointerMove={onHandleMove}
+            onPointerUp={() => setDrag(null)}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}

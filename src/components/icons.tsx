@@ -55,3 +55,27 @@ export function ArrowRightIcon({ size = 16, className }: IconProps) {
     </svg>
   );
 }
+
+export function CheckIcon({ size = 16, className }: IconProps) {
+  return (
+    <svg {...base(size)} className={className} aria-hidden="true">
+      <path d="M5 12l4 4 10-11" />
+    </svg>
+  );
+}
+
+export function WaveIcon({ size = 16, className }: IconProps) {
+  return (
+    <svg {...base(size)} className={className} aria-hidden="true">
+      <path d="M3 12h2l2-6 3 15 3-19 3 15 2-5h3" />
+    </svg>
+  );
+}
+
+export function SparklesIcon({ size = 16, className }: IconProps) {
+  return (
+    <svg {...base(size)} className={className} aria-hidden="true">
+      <path d="M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2zM19 14l1 2 2 1-2 1-1 2-1-2-2-1 2-1z" />
+    </svg>
+  );
+}

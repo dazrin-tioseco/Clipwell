@@ -371,6 +371,131 @@ h2.t {
   padding: 10px 12px;
 }
 
+/* --- processing + transcript ------------------------------------------- */
+
+.proccard {
+  margin-top: 16px;
+  border-radius: 18px;
+  background: var(--glass);
+  border: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 var(--glass-hi);
+  padding: 20px;
+}
+
+.procstep {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.procstep:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.st-ic {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.st-ic.done {
+  background: var(--grad-soft);
+  color: var(--accent-2);
+}
+
+.st-ic.now {
+  background: var(--grad);
+  color: var(--on-accent);
+  box-shadow: var(--glow);
+}
+
+.st-ic.wait {
+  background: var(--glass-2);
+  color: var(--ink-mute);
+  border: 1px solid var(--line);
+}
+
+.st-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.st-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 13.5px;
+}
+
+.st-head b {
+  font-weight: 600;
+}
+
+.st-head span {
+  color: var(--ink-mute);
+  font-size: 11.5px;
+  font-family: var(--font-mono);
+}
+
+.bar {
+  height: 6px;
+  border-radius: 6px;
+  background: var(--glass-2);
+  overflow: hidden;
+  margin-top: 8px;
+  border: 1px solid var(--line);
+}
+
+.bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 6px;
+  background: var(--grad);
+  box-shadow: 0 0 12px var(--accent-wash);
+  transition: width 0.3s ease;
+}
+
+.transcript {
+  margin-top: 18px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--glass);
+  overflow: hidden;
+}
+
+.seg {
+  display: grid;
+  grid-template-columns: 56px 1fr;
+  gap: 12px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.seg:first-child {
+  border-top: 0;
+}
+
+.seg .tcode {
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  padding-top: 2px;
+  user-select: text;
+}
+
+.seg .stext {
+  color: var(--ink);
+  user-select: text;
+}
+
 .credit {
   position: relative;
   z-index: 1;

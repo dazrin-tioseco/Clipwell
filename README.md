@@ -62,6 +62,13 @@ Generate the app icons **once** from the placeholder source (creates
 npm run tauri icon src-tauri/app-icon.png
 ```
 
+Fetch the local media/AI binaries **once** — ffmpeg, ffprobe, whisper.cpp, and a
+Whisper model (this downloads a few hundred MB; it does not run anything):
+
+```bash
+powershell -ExecutionPolicy Bypass -File scripts/fetch-tools.ps1
+```
+
 Then launch the app in dev mode (hot-reloads on save):
 
 ```bash
@@ -80,15 +87,19 @@ npm run tauri build
 
 ---
 
-## What works in Phase 0
+## What works in Phase 1
 
 - Drag a video onto the window **or** click to browse (native picker).
-- The Rust command `probe_file` returns the file name and size.
+- `probe_media` reports real duration, resolution, fps, and codec via `ffprobe`
+  (falls back to name + size if the binary is missing, so import never breaks).
 - The clip plays inline via Tauri's asset protocol.
+- **Transcribe**: `extract_audio` (ffmpeg → 16 kHz mono WAV) then `transcribe`
+  (local whisper.cpp) produces a timestamped transcript, with live progress.
 - Dark/light glass theme toggle.
 
-Duration, resolution, and frame rate are intentionally not shown yet — they need
-`ffprobe`, which is bundled in Phase 1.
+The local binaries are wired as Tauri **sidecars** (`src-tauri/bin/…`). Whisper's
+DLLs must sit beside `whisper-cli`; `fetch-tools.ps1` handles that, and mirrors
+them into `src-tauri/target/{debug,release}` for dev runs.
 
 ## Project layout
 
@@ -112,8 +123,8 @@ clipwell/
 
 ## Roadmap
 
-- **Phase 0 — Import shell** ✅ (this)
-- **Phase 1** — bundle `ffmpeg`/`ffprobe`; extract audio; local Whisper transcription with word timestamps.
+- **Phase 0 — Import shell** ✅
+- **Phase 1 — Transcription** ✅ — bundled `ffmpeg`/`ffprobe`, audio extraction, local Whisper transcription with timestamps.
 - **Phase 2** — timeline trim/split, karaoke captions, 9:16 crop, single-clip export.
 - **Phase 3** — auto-highlights (audio-energy + scene detection + Claude transcript analysis); batch export.
 - **Phase 4** — auto-reframe (face tracking), media library, music/voice-over tracks, polish.

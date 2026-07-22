@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
 import ImportScreen from "./screens/ImportScreen";
+import ProcessingScreen from "./screens/ProcessingScreen";
+import type { MediaInfo } from "./lib/pipeline";
 import { FilmIcon, SunIcon, MoonIcon } from "./components/icons";
 
 type Theme = "dark" | "light";
 
 export default function App() {
   const [theme, setTheme] = useState<Theme>("dark");
+  const [media, setMedia] = useState<MediaInfo | null>(null);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -35,10 +38,14 @@ export default function App() {
           </div>
         </div>
 
-        <ImportScreen />
+        {media ? (
+          <ProcessingScreen media={media} onBack={() => setMedia(null)} />
+        ) : (
+          <ImportScreen onImported={setMedia} />
+        )}
       </div>
 
-      <p className="credit">Phase 0 · import shell</p>
+      <p className="credit">Phase 1 · transcription</p>
     </div>
   );
 }

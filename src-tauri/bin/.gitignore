@@ -1,0 +1,3 @@
+# Local binaries are fetched by scripts/fetch-tools.ps1, not committed.
+*
+!.gitignore

@@ -1,10 +1,21 @@
 import { useEffect, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { probeFile, pickVideo, fileSrc, formatSize } from "../lib/media";
-import type { MediaInfo } from "../lib/media";
+import {
+  probeMedia,
+  pickVideo,
+  fileSrc,
+  formatSize,
+  formatDuration,
+  resolutionLabel,
+} from "../lib/pipeline";
+import type { MediaInfo } from "../lib/pipeline";
 import { UploadIcon, ArrowRightIcon } from "../components/icons";
 
-export default function ImportScreen() {
+export default function ImportScreen({
+  onImported,
+}: {
+  onImported: (media: MediaInfo) => void;
+}) {
   const [dragging, setDragging] = useState(false);
   const [media, setMedia] = useState<MediaInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -12,7 +23,7 @@ export default function ImportScreen() {
   async function load(path: string) {
     setError(null);
     try {
-      setMedia(await probeFile(path));
+      setMedia(await probeMedia(path));
     } catch (e) {
       setError(String(e));
     }
@@ -53,7 +64,10 @@ export default function ImportScreen() {
         <section className="pad">
           <p className="lbl">Imported</p>
           <h2 className="t">{media.name}</h2>
-          <p className="sub">{formatSize(media.size_bytes)} · ready to transcribe</p>
+          <p className="sub">
+            {formatDuration(media.duration_secs)} · {resolutionLabel(media)} ·{" "}
+            {formatSize(media.size_bytes)}
+          </p>
           <div className="preview">
             <video src={fileSrc(media.path)} controls />
           </div>
@@ -61,16 +75,15 @@ export default function ImportScreen() {
             <button className="btn" onClick={() => setMedia(null)}>
               Choose another
             </button>
-            <button
-              className="btn primary"
-              onClick={() =>
-                setError("Transcription lands in Phase 1 — this is the Phase 0 import shell.")
-              }
-            >
-              Continue <ArrowRightIcon size={15} />
+            <button className="btn primary" onClick={() => onImported(media)}>
+              Transcribe <ArrowRightIcon size={15} />
             </button>
           </div>
-          {error && <p className="err" style={{ marginTop: 14 }}>{error}</p>}
+          {error && (
+            <p className="err" style={{ marginTop: 14 }}>
+              {error}
+            </p>
+          )}
         </section>
       </div>
     );

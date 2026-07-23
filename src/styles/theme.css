@@ -537,7 +537,6 @@ h2.t {
   border: 1px solid var(--glass-brd);
   background: #000;
   line-height: 0;
-  container-type: inline-size;
 }
 
 .preparing {
@@ -605,7 +604,7 @@ h2.t {
 
 .cap-live span {
   font-weight: 700;
-  font-size: calc(var(--cap, 1) * 4.6cqw);
+  font-size: inherit;
   color: #fff;
   -webkit-text-stroke: 0.5px rgba(8, 40, 55, 0.55);
 }

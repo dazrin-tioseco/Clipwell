@@ -4,7 +4,6 @@ import {
   useRef,
   useState,
   type PointerEvent,
-  type CSSProperties,
 } from "react";
 import {
   fileSrc,
@@ -37,6 +36,8 @@ export default function EditorScreen({
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [boxW, setBoxW] = useState(320);
   const words = useMemo(() => allWords(transcript), [transcript]);
 
   const duration = media.duration_secs ?? 0;
@@ -76,6 +77,17 @@ export default function EditorScreen({
 
   // Play the proxy if ready; fall back to the original if the proxy failed.
   const videoSrc = proxy ?? (proxyErr ? media.path : null);
+
+  // Measure the video box so caption preview scales with it (and the slider).
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      for (const e of entries) setBoxW(e.contentRect.width);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [videoSrc]);
 
   const dur = duration || outPt || 1;
   const toPct = (t: number) => `${(Math.min(t, dur) / dur) * 100}%`;
@@ -174,7 +186,7 @@ export default function EditorScreen({
       <div className="ed-top">
         <main className="ed-main">
           {videoSrc ? (
-            <div className="videobox">
+            <div className="videobox" ref={boxRef}>
               <video
                 ref={videoRef}
                 src={fileSrc(videoSrc)}
@@ -197,7 +209,7 @@ export default function EditorScreen({
                 </>
               )}
               {captionsOn && currentSeg && (
-                <div className="cap-live" style={{ "--cap": fontScale } as CSSProperties}>
+                <div className="cap-live" style={{ fontSize: `${Math.max(11, boxW * 0.055 * fontScale)}px` }}>
                   {currentSeg.words.length > 0 ? (
                     currentSeg.words.map((w, i) => {
                       const active = current >= w.start && current < w.end;

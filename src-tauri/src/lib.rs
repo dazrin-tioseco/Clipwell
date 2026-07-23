@@ -606,6 +606,20 @@ fn chunk_lines(words: &[CaptionWord]) -> Vec<Vec<usize>> {
 }
 
 // ---------------------------------------------------------------------------
+// Project files — plain text (JSON) read/write for save/resume.
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+fn save_text_file(path: String, contents: String) -> Result<(), String> {
+    std::fs::write(&path, contents).map_err(|e| format!("Couldn't save the file: {e}"))
+}
+
+#[tauri::command]
+fn read_text_file(path: String) -> Result<String, String> {
+    std::fs::read_to_string(&path).map_err(|e| format!("Couldn't open the file: {e}"))
+}
+
+// ---------------------------------------------------------------------------
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -617,7 +631,9 @@ pub fn run() {
             extract_audio,
             transcribe,
             export_clip,
-            make_proxy
+            make_proxy,
+            save_text_file,
+            read_text_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running Clipwell");

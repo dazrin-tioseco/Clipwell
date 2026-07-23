@@ -7,14 +7,17 @@ import {
   formatSize,
   formatDuration,
   resolutionLabel,
+  openProject,
 } from "../lib/pipeline";
-import type { MediaInfo } from "../lib/pipeline";
-import { UploadIcon, ArrowRightIcon } from "../components/icons";
+import type { MediaInfo, Project } from "../lib/pipeline";
+import { UploadIcon, ArrowRightIcon, FolderIcon } from "../components/icons";
 
 export default function ImportScreen({
   onImported,
+  onProjectLoaded,
 }: {
   onImported: (media: MediaInfo) => void;
+  onProjectLoaded: (project: Project) => void;
 }) {
   const [dragging, setDragging] = useState(false);
   const [media, setMedia] = useState<MediaInfo | null>(null);
@@ -56,6 +59,16 @@ export default function ImportScreen({
   async function browse() {
     const p = await pickVideo();
     if (p) void load(p);
+  }
+
+  async function loadProject() {
+    setError(null);
+    try {
+      const project = await openProject();
+      if (project) onProjectLoaded(project);
+    } catch (e) {
+      setError(`That project couldn't be opened: ${e}`);
+    }
   }
 
   if (media) {
@@ -118,7 +131,13 @@ export default function ImportScreen({
           </div>
         </div>
 
-        {error && <p className="err">{error}</p>}
+        <div style={{ display: "flex", justifyContent: "center" }}>
+          <button className="btn" onClick={loadProject}>
+            <FolderIcon size={15} /> Open a saved project
+          </button>
+        </div>
+
+        {error && <p className="err" style={{ marginTop: 14 }}>{error}</p>}
       </section>
     </div>
   );

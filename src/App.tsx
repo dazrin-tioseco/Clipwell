@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import ImportScreen from "./screens/ImportScreen";
 import ProcessingScreen from "./screens/ProcessingScreen";
 import EditorScreen from "./screens/EditorScreen";
-import type { MediaInfo, Transcript } from "./lib/pipeline";
-import { FilmIcon, SunIcon, MoonIcon } from "./components/icons";
+import type { MediaInfo, Transcript, EditState, Project } from "./lib/pipeline";
+import { FilmIcon, SunIcon, MoonIcon, PlusIcon } from "./components/icons";
 
 type Theme = "dark" | "light";
 
@@ -11,31 +11,43 @@ export default function App() {
   const [theme, setTheme] = useState<Theme>("dark");
   const [media, setMedia] = useState<MediaInfo | null>(null);
   const [transcript, setTranscript] = useState<Transcript | null>(null);
+  const [initialEdit, setInitialEdit] = useState<EditState | undefined>(undefined);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
 
   function reset() {
+    setInitialEdit(undefined);
     setTranscript(null);
     setMedia(null);
+  }
+
+  function importFresh(m: MediaInfo) {
+    setInitialEdit(undefined);
+    setMedia(m);
+  }
+
+  function loadProject(p: Project) {
+    setMedia(p.media);
+    setInitialEdit(p.edit);
+    setTranscript(p.transcript);
   }
 
   let stage = "Phase 2 · editor";
   let screen;
   if (!media) {
-    stage = "Phase 1 · transcription";
-    screen = <ImportScreen onImported={setMedia} />;
+    stage = "Phase 1 · import";
+    screen = <ImportScreen onImported={importFresh} onProjectLoaded={loadProject} />;
   } else if (!transcript) {
     stage = "Phase 1 · transcription";
-    screen = (
-      <ProcessingScreen media={media} onBack={reset} onEdit={setTranscript} />
-    );
+    screen = <ProcessingScreen media={media} onBack={reset} onEdit={setTranscript} />;
   } else {
     screen = (
       <EditorScreen
         media={media}
         transcript={transcript}
+        initial={initialEdit}
         onBack={() => setTranscript(null)}
       />
     );
@@ -55,6 +67,11 @@ export default function App() {
             Clipwell
           </div>
           <div className="tb-right">
+            {media && (
+              <button className="btn ghost" onClick={reset}>
+                <PlusIcon size={15} /> New clip
+              </button>
+            )}
             <button
               className="btn icon ghost"
               onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}

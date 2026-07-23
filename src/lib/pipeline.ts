@@ -129,6 +129,53 @@ export function activeWordIndex(words: Word[], t: number): number {
   return -1;
 }
 
+// --- projects ---------------------------------------------------------------
+
+export interface EditState {
+  inPt: number;
+  outPt: number;
+  cropPos: number;
+  captionsOn: boolean;
+  color: string;
+  fontScale: number;
+}
+
+export interface Project {
+  version: number;
+  media: MediaInfo;
+  transcript: Transcript;
+  edit: EditState;
+}
+
+async function saveTextFile(path: string, contents: string): Promise<void> {
+  await invoke("save_text_file", { path, contents });
+}
+
+async function readTextFile(path: string): Promise<string> {
+  return await invoke<string>("read_text_file", { path });
+}
+
+export async function saveProject(defaultName: string, project: Project): Promise<string | null> {
+  const path = await save({
+    defaultPath: defaultName,
+    filters: [{ name: "Clipwell project", extensions: ["json"] }],
+  });
+  if (!path) return null;
+  await saveTextFile(path, JSON.stringify(project, null, 2));
+  return path;
+}
+
+export async function openProject(): Promise<Project | null> {
+  const selected = await open({
+    multiple: false,
+    directory: false,
+    filters: [{ name: "Clipwell project", extensions: ["json"] }],
+  });
+  if (typeof selected !== "string") return null;
+  const text = await readTextFile(selected);
+  return JSON.parse(text) as Project;
+}
+
 // --- formatting helpers -----------------------------------------------------
 
 export function formatSize(bytes: number): string {

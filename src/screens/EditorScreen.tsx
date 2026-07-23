@@ -13,14 +13,16 @@ import {
   pickSavePath,
   makeProxy,
   onProxyProgress,
+  saveProject,
   formatTimecode,
 } from "../lib/pipeline";
-import type { MediaInfo, Transcript } from "../lib/pipeline";
+import type { MediaInfo, Transcript, EditState, Project } from "../lib/pipeline";
 import {
   PlayIcon,
   PauseIcon,
   DownloadIcon,
   BackIcon,
+  SaveIcon,
 } from "../components/icons";
 
 const HIGHLIGHTS = ["#79ec7f", "#33d6e0", "#ffd36a", "#ff8fb0", "#ffffff"];
@@ -29,10 +31,12 @@ export default function EditorScreen({
   media,
   transcript,
   onBack,
+  initial,
 }: {
   media: MediaInfo;
   transcript: Transcript;
   onBack: () => void;
+  initial?: EditState;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
@@ -43,12 +47,12 @@ export default function EditorScreen({
   const duration = media.duration_secs ?? 0;
   const [current, setCurrent] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [inPt, setInPt] = useState(0);
-  const [outPt, setOutPt] = useState(Math.min(duration || 60, 60));
-  const [cropPos, setCropPos] = useState(0.5);
-  const [captionsOn, setCaptionsOn] = useState(true);
-  const [color, setColor] = useState(HIGHLIGHTS[0]);
-  const [fontScale, setFontScale] = useState(1);
+  const [inPt, setInPt] = useState(initial?.inPt ?? 0);
+  const [outPt, setOutPt] = useState(initial?.outPt ?? Math.min(duration || 60, 60));
+  const [cropPos, setCropPos] = useState(initial?.cropPos ?? 0.5);
+  const [captionsOn, setCaptionsOn] = useState(initial?.captionsOn ?? true);
+  const [color, setColor] = useState(initial?.color ?? HIGHLIGHTS[0]);
+  const [fontScale, setFontScale] = useState(initial?.fontScale ?? 1);
 
   const [exporting, setExporting] = useState(false);
   const [pct, setPct] = useState(0);
@@ -177,6 +181,21 @@ export default function EditorScreen({
     } finally {
       un();
       setExporting(false);
+    }
+  }
+
+  async function doSaveProject() {
+    const base = media.name.replace(/\.[^.]+$/, "");
+    const edit: EditState = { inPt, outPt, cropPos, captionsOn, color, fontScale };
+    const project: Project = { version: 1, media, transcript, edit };
+    try {
+      const saved = await saveProject(`${base}.clipwell.json`, project);
+      if (saved) {
+        setError(null);
+        setDone(saved);
+      }
+    } catch (e) {
+      setError(String(e));
     }
   }
 
@@ -350,6 +369,18 @@ export default function EditorScreen({
               </button>
             )}
           </div>
+
+          {!exporting && (
+            <div className="ins-group">
+              <button
+                className="btn"
+                style={{ width: "100%", justifyContent: "center" }}
+                onClick={doSaveProject}
+              >
+                <SaveIcon size={15} /> Save project
+              </button>
+            </div>
+          )}
 
           {done && (
             <p className="ok">

@@ -56,9 +56,11 @@ struct ExportParams {
     out_path: String,
     start: f64,
     end: f64,
-    width: u32,
-    height: u32,
-    position: f64, // 0..1 crop position along the cropped axis
+    // Explicit crop rectangle in source pixels (even numbers, 9:16 aspect).
+    crop_x: u32,
+    crop_y: u32,
+    crop_w: u32,
+    crop_h: u32,
     captions: bool,
     words: Vec<CaptionWord>,
     highlight_color: String, // "#RRGGBB"
@@ -314,7 +316,10 @@ fn parse_whisper_json(raw: &[u8]) -> Result<Transcript, String> {
 #[tauri::command]
 async fn export_clip(app: AppHandle, params: ExportParams) -> Result<String, String> {
     let dur = (params.end - params.start).max(0.1);
-    let (cw, ch, cx, cy) = compute_crop(params.width, params.height, params.position);
+    let (cw, ch, cx, cy) = (params.crop_w, params.crop_h, params.crop_x, params.crop_y);
+    if cw < 2 || ch < 2 {
+        return Err("The crop region is invalid.".into());
+    }
 
     let temp = std::env::temp_dir();
     let mut vf = format!("crop={cw}:{ch}:{cx}:{cy},scale=1080:1920:flags=lanczos");
@@ -453,34 +458,6 @@ async fn make_proxy(app: AppHandle, path: String) -> Result<String, String> {
 
     app.emit("proxy:progress", 100u32).ok();
     Ok(out_str)
-}
-
-/// Compute an even-numbered 9:16 crop rectangle and its offset.
-fn compute_crop(w: u32, h: u32, pos: f64) -> (u32, u32, u32, u32) {
-    let target = 9.0 / 16.0;
-    let src = w as f64 / h as f64;
-    let pos = pos.clamp(0.0, 1.0);
-    let even = |n: u32| n & !1;
-
-    if src > target {
-        // Wider than 9:16 — crop the width.
-        let ch = even(h);
-        let mut cw = even((h as f64 * target).round() as u32);
-        if cw > w {
-            cw = even(w);
-        }
-        let cx = even((((w - cw) as f64) * pos).round() as u32);
-        (cw, ch, cx, 0)
-    } else {
-        // Taller/narrower than 9:16 — crop the height.
-        let cw = even(w);
-        let mut ch = even((w as f64 / target).round() as u32);
-        if ch > h {
-            ch = even(h);
-        }
-        let cy = even((((h - ch) as f64) * pos).round() as u32);
-        (cw, ch, 0, cy)
-    }
 }
 
 fn parse_ffmpeg_time(line: &str) -> Option<f64> {

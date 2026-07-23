@@ -26,6 +26,9 @@ import {
 } from "../components/icons";
 
 const HIGHLIGHTS = ["#79ec7f", "#33d6e0", "#ffd36a", "#ff8fb0", "#ffffff"];
+const MIN_ZOOM = 0.3; // smallest crop fraction => ~3.3x max zoom-in
+
+const clamp = (v: number, a: number, b: number) => Math.min(Math.max(v, a), b);
 
 export default function EditorScreen({
   media,
@@ -41,6 +44,8 @@ export default function EditorScreen({
   const videoRef = useRef<HTMLVideoElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<null | { mode: "pan" | "resize"; sx: number; sy: number; scx: number; scy: number }>(null);
   const [boxW, setBoxW] = useState(320);
   const words = useMemo(() => allWords(transcript), [transcript]);
 
@@ -49,7 +54,9 @@ export default function EditorScreen({
   const [playing, setPlaying] = useState(false);
   const [inPt, setInPt] = useState(initial?.inPt ?? 0);
   const [outPt, setOutPt] = useState(initial?.outPt ?? Math.min(duration || 60, 60));
-  const [cropPos, setCropPos] = useState(initial?.cropPos ?? 0.5);
+  const [zoom, setZoom] = useState(initial?.zoom ?? 1);
+  const [cx, setCx] = useState(initial?.cx ?? 0.5);
+  const [cy, setCy] = useState(initial?.cy ?? 0.5);
   const [captionsOn, setCaptionsOn] = useState(initial?.captionsOn ?? true);
   const [color, setColor] = useState(initial?.color ?? HIGHLIGHTS[0]);
   const [fontScale, setFontScale] = useState(initial?.fontScale ?? 1);
@@ -60,7 +67,6 @@ export default function EditorScreen({
   const [error, setError] = useState<string | null>(null);
   const [drag, setDrag] = useState<null | "in" | "out">(null);
 
-  // Webview-playable preview proxy (original stays untouched for export).
   const [proxy, setProxy] = useState<string | null>(null);
   const [proxyPct, setProxyPct] = useState(0);
   const [proxyErr, setProxyErr] = useState<string | null>(null);
@@ -80,10 +86,8 @@ export default function EditorScreen({
     };
   }, [media.path]);
 
-  // Play the proxy if ready; fall back to the original if the proxy failed.
   const videoSrc = proxy ?? (proxyErr ? media.path : null);
 
-  // Measure the video box so caption preview scales with it (and the slider).
   useEffect(() => {
     const el = boxRef.current;
     if (!el) return;
@@ -94,19 +98,64 @@ export default function EditorScreen({
     return () => ro.disconnect();
   }, [videoSrc]);
 
+  // --- crop geometry (9:16 locked) ------------------------------------------
+  const srcAspect = media.width && media.height ? media.width / media.height : 16 / 9;
+  const K = 9 / 16 / srcAspect; // fw = K * fh
+  const maxFw = Math.min(K, 1);
+  const maxFh = Math.min(1 / K, 1);
+  const fw = zoom * maxFw;
+  const fh = zoom * maxFh;
+  const ccx = clamp(cx, fw / 2, 1 - fw / 2);
+  const ccy = clamp(cy, fh / 2, 1 - fh / 2);
+  const fx = ccx - fw / 2;
+  const fy = ccy - fh / 2;
+
+  function normPt(clientX: number, clientY: number) {
+    const el = boxRef.current;
+    if (!el) return { nx: 0.5, ny: 0.5 };
+    const r = el.getBoundingClientRect();
+    return { nx: (clientX - r.left) / r.width, ny: (clientY - r.top) / r.height };
+  }
+
+  function startPan(e: PointerEvent<HTMLDivElement>) {
+    frameRef.current?.setPointerCapture(e.pointerId);
+    const { nx, ny } = normPt(e.clientX, e.clientY);
+    dragRef.current = { mode: "pan", sx: nx, sy: ny, scx: ccx, scy: ccy };
+  }
+
+  function startResize(e: PointerEvent<HTMLDivElement>) {
+    e.stopPropagation();
+    frameRef.current?.setPointerCapture(e.pointerId);
+    const { nx, ny } = normPt(e.clientX, e.clientY);
+    dragRef.current = { mode: "resize", sx: nx, sy: ny, scx: ccx, scy: ccy };
+  }
+
+  function onFrameMove(e: PointerEvent<HTMLDivElement>) {
+    const d = dragRef.current;
+    if (!d) return;
+    const { nx, ny } = normPt(e.clientX, e.clientY);
+    if (d.mode === "pan") {
+      setCx(clamp(d.scx + (nx - d.sx), fw / 2, 1 - fw / 2));
+      setCy(clamp(d.scy + (ny - d.sy), fh / 2, 1 - fh / 2));
+    } else {
+      const half = Math.max(Math.abs(ny - d.scy), Math.abs(nx - d.scx) / K);
+      const nfh = clamp(2 * half, MIN_ZOOM * maxFh, maxFh);
+      setZoom(nfh / maxFh);
+    }
+  }
+
+  function endDrag() {
+    dragRef.current = null;
+  }
+
+  // --- transport / timeline -------------------------------------------------
   const dur = duration || outPt || 1;
   const toPct = (t: number) => `${(Math.min(t, dur) / dur) * 100}%`;
-
-  // crop overlay geometry (fraction of displayed video width)
-  const srcAspect = media.width && media.height ? media.width / media.height : 16 / 9;
-  const target = 9 / 16;
-  const fracW = srcAspect > target ? target / srcAspect : 1;
-  const leftFrac = (1 - fracW) * cropPos;
 
   function seek(t: number) {
     const v = videoRef.current;
     if (!v) return;
-    v.currentTime = Math.max(0, Math.min(t, dur));
+    v.currentTime = clamp(t, 0, dur);
   }
 
   function togglePlay() {
@@ -120,7 +169,6 @@ export default function EditorScreen({
     }
   }
 
-  // stop playback at the out point so preview matches the clip
   function onTimeUpdate() {
     const v = videoRef.current;
     if (!v) return;
@@ -131,27 +179,37 @@ export default function EditorScreen({
     setCurrent(v.currentTime);
   }
 
-  function frac(clientX: number): number {
+  function fracX(clientX: number): number {
     const el = trackRef.current;
     if (!el) return 0;
     const r = el.getBoundingClientRect();
-    return Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+    return clamp((clientX - r.left) / r.width, 0, 1);
   }
 
   function onHandleMove(e: PointerEvent<HTMLDivElement>) {
     if (!drag) return;
-    const t = frac(e.clientX) * dur;
+    const t = fracX(e.clientX) * dur;
     if (drag === "in") setInPt(Math.min(t, outPt - 0.3));
     else setOutPt(Math.max(t, inPt + 0.3));
   }
 
   const currentSeg = transcript.segments.find((s) => current >= s.start && current < s.end);
 
+  // --- export ---------------------------------------------------------------
+  const W = media.width ?? 0;
+  const H = media.height ?? 0;
+  const toEven = (n: number) => Math.max(2, Math.floor(n / 2) * 2);
+
   async function doExport() {
-    if (!media.width || !media.height) {
+    if (!W || !H) {
       setError("Missing video dimensions — can't compute the vertical crop.");
       return;
     }
+    const cropW = toEven(fw * W);
+    const cropH = toEven(fh * H);
+    const cropX = clamp(toEven(fx * W), 0, W - cropW);
+    const cropY = clamp(toEven(fy * H), 0, H - cropH);
+
     const base = media.name.replace(/\.[^.]+$/, "");
     const outPath = await pickSavePath(`${base}-clip.mp4`);
     if (!outPath) return;
@@ -167,9 +225,10 @@ export default function EditorScreen({
         outPath,
         start: inPt,
         end: outPt,
-        width: media.width,
-        height: media.height,
-        position: cropPos,
+        cropX,
+        cropY,
+        cropW,
+        cropH,
         captions: captionsOn,
         words,
         highlightColor: color,
@@ -186,7 +245,7 @@ export default function EditorScreen({
 
   async function doSaveProject() {
     const base = media.name.replace(/\.[^.]+$/, "");
-    const edit: EditState = { inPt, outPt, cropPos, captionsOn, color, fontScale };
+    const edit: EditState = { inPt, outPt, zoom, cx: ccx, cy: ccy, captionsOn, color, fontScale };
     const project: Project = { version: 1, media, transcript, edit };
     try {
       const saved = await saveProject(`${base}.clipwell.json`, project);
@@ -200,6 +259,7 @@ export default function EditorScreen({
   }
 
   const clipLen = Math.max(0, outPt - inPt);
+  const capFont = Math.max(9, fw * boxW * 0.055 * fontScale);
 
   return (
     <div className="editor">
@@ -221,45 +281,37 @@ export default function EditorScreen({
                     setVideoErr(true);
                   }}
                 />
-                {fracW < 1 && (
-                  <>
-                    <div className="crop-shade" style={{ left: 0, width: `${leftFrac * 100}%` }} />
-                    <div
-                      className="crop-shade"
-                      style={{ right: 0, width: `${(1 - leftFrac - fracW) * 100}%` }}
-                    />
-                    <div
-                      className="crop-frame"
-                      style={{ left: `${leftFrac * 100}%`, width: `${fracW * 100}%` }}
-                    />
-                  </>
-                )}
-                {captionsOn && currentSeg && (
-                  <div
-                    className="cap-live"
-                    style={{
-                      left: `${leftFrac * 100}%`,
-                      width: `${fracW * 100}%`,
-                      fontSize: `${Math.max(9, boxW * fracW * 0.055 * fontScale)}px`,
-                    }}
-                  >
-                    {currentSeg.words.length > 0 ? (
-                      currentSeg.words.map((w, i) => {
-                        const active = current >= w.start && current < w.end;
-                        return (
-                          <span key={i} className={active ? "hl" : ""} style={active ? { color } : undefined}>
-                            {w.text}{" "}
-                          </span>
-                        );
-                      })
-                    ) : (
-                      <span>{currentSeg.text}</span>
-                    )}
-                  </div>
-                )}
-                {videoErr && (
-                  <div className="video-err">Preview couldn't load in the webview.</div>
-                )}
+                <div
+                  className="crop-box"
+                  ref={frameRef}
+                  style={{ left: `${fx * 100}%`, top: `${fy * 100}%`, width: `${fw * 100}%`, height: `${fh * 100}%` }}
+                  onPointerDown={startPan}
+                  onPointerMove={onFrameMove}
+                  onPointerUp={endDrag}
+                  onPointerCancel={endDrag}
+                >
+                  <div className="crop-handle tl" onPointerDown={startResize} />
+                  <div className="crop-handle tr" onPointerDown={startResize} />
+                  <div className="crop-handle bl" onPointerDown={startResize} />
+                  <div className="crop-handle br" onPointerDown={startResize} />
+                  {captionsOn && currentSeg && (
+                    <div className="cap-live" style={{ fontSize: `${capFont}px` }}>
+                      {currentSeg.words.length > 0 ? (
+                        currentSeg.words.map((w, i) => {
+                          const active = current >= w.start && current < w.end;
+                          return (
+                            <span key={i} className={active ? "hl" : ""} style={active ? { color } : undefined}>
+                              {w.text}{" "}
+                            </span>
+                          );
+                        })
+                      ) : (
+                        <span>{currentSeg.text}</span>
+                      )}
+                    </div>
+                  )}
+                </div>
+                {videoErr && <div className="video-err">Preview couldn't load in the webview.</div>}
               </div>
             ) : (
               <div className="preparing-inner">
@@ -330,26 +382,32 @@ export default function EditorScreen({
 
           <p className="lbl">Reframe (9:16)</p>
           <div className="ins-group">
-            <div className="seg-row" style={{ marginBottom: 8 }}>
-              <button className={"btn" + (cropPos === 0 ? " primary" : "")} onClick={() => setCropPos(0)}>
-                Left
-              </button>
-              <button className={"btn" + (cropPos === 0.5 ? " primary" : "")} onClick={() => setCropPos(0.5)}>
-                Center
-              </button>
-              <button className={"btn" + (cropPos === 1 ? " primary" : "")} onClick={() => setCropPos(1)}>
-                Right
-              </button>
+            <div className="rl">
+              <span>Zoom</span>
+              <span>{(1 / zoom).toFixed(1)}×</span>
             </div>
             <input
               type="range"
-              min={0}
-              max={1}
-              step={0.01}
-              value={cropPos}
-              onChange={(e) => setCropPos(Number(e.target.value))}
-              disabled={fracW >= 1}
+              min={1}
+              max={Number((1 / MIN_ZOOM).toFixed(2))}
+              step={0.05}
+              value={1 / zoom}
+              onChange={(e) => setZoom(1 / Number(e.target.value))}
             />
+            <button
+              className="btn"
+              style={{ width: "100%", justifyContent: "center", marginTop: 8 }}
+              onClick={() => {
+                setZoom(1);
+                setCx(0.5);
+                setCy(0.5);
+              }}
+            >
+              Reset frame
+            </button>
+            <p className="sub" style={{ fontSize: 11, marginTop: 8 }}>
+              Drag the box to move · drag a corner to zoom.
+            </p>
           </div>
 
           <div className="ins-group">
@@ -382,11 +440,7 @@ export default function EditorScreen({
             </div>
           )}
 
-          {done && (
-            <p className="ok">
-              Saved to {done}
-            </p>
-          )}
+          {done && <p className="ok">Saved to {done}</p>}
           {error && <p className="err">{error}</p>}
         </aside>
       </div>
@@ -413,7 +467,7 @@ export default function EditorScreen({
           ref={trackRef}
           onPointerDown={(e) => {
             if (drag) return;
-            seek(frac(e.clientX) * dur);
+            seek(fracX(e.clientX) * dur);
           }}
         >
           <div className="tl-trim" style={{ left: 0, width: toPct(inPt) }} />

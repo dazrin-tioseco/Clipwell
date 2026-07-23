@@ -90,9 +90,10 @@ export interface ExportParams {
   outPath: string;
   start: number;
   end: number;
-  width: number;
-  height: number;
-  position: number; // 0..1 crop position
+  cropX: number;
+  cropY: number;
+  cropW: number;
+  cropH: number;
   captions: boolean;
   words: Word[];
   highlightColor: string; // "#RRGGBB"
@@ -134,7 +135,9 @@ export function activeWordIndex(words: Word[], t: number): number {
 export interface EditState {
   inPt: number;
   outPt: number;
-  cropPos: number;
+  zoom: number; // 0.3..1 — fraction of the max 9:16 crop (smaller = zoomed in)
+  cx: number; // 0..1 crop center X in the source
+  cy: number; // 0..1 crop center Y in the source
   captionsOn: boolean;
   color: string;
   fontScale: number;

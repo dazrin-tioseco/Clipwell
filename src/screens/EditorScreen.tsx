@@ -60,6 +60,7 @@ export default function EditorScreen({
   const [proxy, setProxy] = useState<string | null>(null);
   const [proxyPct, setProxyPct] = useState(0);
   const [proxyErr, setProxyErr] = useState<string | null>(null);
+  const [videoErr, setVideoErr] = useState(false);
   const proxyStarted = useRef(false);
 
   useEffect(() => {
@@ -185,58 +186,68 @@ export default function EditorScreen({
     <div className="editor">
       <div className="ed-top">
         <main className="ed-main">
-          {videoSrc ? (
-            <div className="videobox" ref={boxRef}>
-              <video
-                ref={videoRef}
-                src={fileSrc(videoSrc)}
-                onTimeUpdate={onTimeUpdate}
-                onPlay={() => setPlaying(true)}
-                onPause={() => setPlaying(false)}
-                onClick={togglePlay}
-              />
-              {fracW < 1 && (
-                <>
-                  <div className="crop-shade" style={{ left: 0, width: `${leftFrac * 100}%` }} />
-                  <div
-                    className="crop-shade"
-                    style={{ right: 0, width: `${(1 - leftFrac - fracW) * 100}%` }}
-                  />
-                  <div
-                    className="crop-frame"
-                    style={{ left: `${leftFrac * 100}%`, width: `${fracW * 100}%` }}
-                  />
-                </>
-              )}
-              {captionsOn && currentSeg && (
-                <div className="cap-live" style={{ fontSize: `${Math.max(11, boxW * 0.055 * fontScale)}px` }}>
-                  {currentSeg.words.length > 0 ? (
-                    currentSeg.words.map((w, i) => {
-                      const active = current >= w.start && current < w.end;
-                      return (
-                        <span key={i} className={active ? "hl" : ""} style={active ? { color } : undefined}>
-                          {w.text}{" "}
-                        </span>
-                      );
-                    })
-                  ) : (
-                    <span>{currentSeg.text}</span>
-                  )}
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="preparing">
-              <div className="spinner" />
-              <p className="lbl" style={{ margin: 0 }}>Preparing preview</p>
-              <div className="bar" style={{ width: 220 }}>
-                <i style={{ width: `${Math.max(4, proxyPct)}%` }} />
+          <div className="videostage">
+            {videoSrc ? (
+              <div className="videobox" ref={boxRef}>
+                <video
+                  ref={videoRef}
+                  src={fileSrc(videoSrc)}
+                  preload="auto"
+                  onTimeUpdate={onTimeUpdate}
+                  onPlay={() => setPlaying(true)}
+                  onPause={() => setPlaying(false)}
+                  onClick={togglePlay}
+                  onError={() => {
+                    console.error("preview <video> failed to load:", fileSrc(videoSrc));
+                    setVideoErr(true);
+                  }}
+                />
+                {fracW < 1 && (
+                  <>
+                    <div className="crop-shade" style={{ left: 0, width: `${leftFrac * 100}%` }} />
+                    <div
+                      className="crop-shade"
+                      style={{ right: 0, width: `${(1 - leftFrac - fracW) * 100}%` }}
+                    />
+                    <div
+                      className="crop-frame"
+                      style={{ left: `${leftFrac * 100}%`, width: `${fracW * 100}%` }}
+                    />
+                  </>
+                )}
+                {captionsOn && currentSeg && (
+                  <div className="cap-live" style={{ fontSize: `${Math.max(11, boxW * 0.055 * fontScale)}px` }}>
+                    {currentSeg.words.length > 0 ? (
+                      currentSeg.words.map((w, i) => {
+                        const active = current >= w.start && current < w.end;
+                        return (
+                          <span key={i} className={active ? "hl" : ""} style={active ? { color } : undefined}>
+                            {w.text}{" "}
+                          </span>
+                        );
+                      })
+                    ) : (
+                      <span>{currentSeg.text}</span>
+                    )}
+                  </div>
+                )}
+                {videoErr && (
+                  <div className="video-err">Preview couldn't load in the webview.</div>
+                )}
               </div>
-              <p className="sub" style={{ margin: 0, fontSize: 11 }}>
-                Transcoding a lightweight copy for smooth editing…
-              </p>
-            </div>
-          )}
+            ) : (
+              <div className="preparing-inner">
+                <div className="spinner" />
+                <p className="lbl" style={{ margin: 0 }}>Preparing preview</p>
+                <div className="bar" style={{ width: 220 }}>
+                  <i style={{ width: `${Math.max(4, proxyPct)}%` }} />
+                </div>
+                <p className="sub" style={{ margin: 0, fontSize: 11 }}>
+                  Transcoding a lightweight copy for smooth editing…
+                </p>
+              </div>
+            )}
+          </div>
 
           <div className="transport">
             <span className="tc">{formatTimecode(current)}</span>

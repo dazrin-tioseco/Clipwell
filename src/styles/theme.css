@@ -529,9 +529,22 @@ h2.t {
   overflow-y: auto;
 }
 
+.videostage {
+  width: 100%;
+  height: 48vh;
+  min-height: 280px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.28);
+}
+
 .videobox {
   position: relative;
   max-width: 100%;
+  max-height: 100%;
   border-radius: 12px;
   overflow: hidden;
   border: 1px solid var(--glass-brd);
@@ -539,12 +552,26 @@ h2.t {
   line-height: 0;
 }
 
-.preparing {
-  width: min(100%, 420px);
-  aspect-ratio: 16 / 9;
-  border-radius: 12px;
-  border: 1px solid var(--line);
-  background: var(--glass);
+.videobox video {
+  display: block;
+  max-width: 100%;
+  max-height: 48vh;
+}
+
+.video-err {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 8px 10px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.3;
+  color: #ffd7ce;
+  background: rgba(120, 20, 10, 0.7);
+}
+
+.preparing-inner {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -565,12 +592,6 @@ h2.t {
   to {
     transform: rotate(360deg);
   }
-}
-
-.videobox video {
-  display: block;
-  max-width: 100%;
-  max-height: 46vh;
 }
 
 .crop-shade {

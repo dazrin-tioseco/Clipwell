@@ -597,6 +597,173 @@ fn read_text_file(path: String) -> Result<String, String> {
 }
 
 // ---------------------------------------------------------------------------
+// Settings — a small JSON config in the app data dir (holds the API key).
+// ---------------------------------------------------------------------------
+
+fn config_file(app: &AppHandle) -> Option<PathBuf> {
+    let dir = app.path().app_local_data_dir().ok()?;
+    Some(dir.join("config.json"))
+}
+
+fn read_config(app: &AppHandle) -> serde_json::Value {
+    config_file(app)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| serde_json::json!({}))
+}
+
+#[tauri::command]
+fn set_api_key(app: AppHandle, key: String) -> Result<(), String> {
+    let mut cfg = read_config(&app);
+    cfg["anthropic_api_key"] = serde_json::Value::String(key);
+    let p = config_file(&app).ok_or("Couldn't find the config directory.")?;
+    if let Some(dir) = p.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(p, serde_json::to_string_pretty(&cfg).unwrap_or_default())
+        .map_err(|e| format!("Couldn't save settings: {e}"))
+}
+
+#[tauri::command]
+fn has_api_key(app: AppHandle) -> bool {
+    read_config(&app)["anthropic_api_key"]
+        .as_str()
+        .map(|s| !s.is_empty())
+        .unwrap_or(false)
+}
+
+// ---------------------------------------------------------------------------
+// find_highlights — Claude reads the transcript and picks clip-worthy moments.
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize, Clone)]
+struct Highlight {
+    start: f64,
+    end: f64,
+    title: String,
+    tag: String,
+    score: i64,
+    reason: String,
+}
+
+#[derive(Deserialize)]
+struct SegIn {
+    start: f64,
+    end: f64,
+    text: String,
+}
+
+#[tauri::command]
+async fn find_highlights(
+    app: AppHandle,
+    segments: Vec<SegIn>,
+    duration: f64,
+) -> Result<Vec<Highlight>, String> {
+    let key = read_config(&app)["anthropic_api_key"]
+        .as_str()
+        .map(|s| s.to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or("Add your Claude API key in Settings first.")?;
+
+    let mut lines = String::new();
+    for s in &segments {
+        lines.push_str(&format!("{:.0}-{:.0}: {}\n", s.start, s.end, s.text.trim()));
+    }
+    let user = format!(
+        "The recording is {:.0} seconds long. Each transcript line is `startSeconds-endSeconds: text`.\n\n{}",
+        duration, lines
+    );
+
+    let system = "You are an expert short-form video editor. From this transcript, pick the most engaging moments to cut into vertical TikTok / YouTube Shorts / Instagram Reels clips. \
+Choose 4-8 non-overlapping highlights, each 15-60 seconds long, whose start and end are second values within the recording. \
+For each: a punchy title that works as a hook (under 8 words, no quotes), a tag (one of Talking, Gameplay, Reaction, Insight, Mixed), a hook score from 0-100 for how well it would perform, and a one-sentence reason it will land. Rank by score, best first.";
+
+    let schema = serde_json::json!({
+        "type": "object",
+        "properties": {
+            "highlights": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "start": { "type": "number" },
+                        "end": { "type": "number" },
+                        "title": { "type": "string" },
+                        "tag": { "type": "string", "enum": ["Talking", "Gameplay", "Reaction", "Insight", "Mixed"] },
+                        "score": { "type": "integer" },
+                        "reason": { "type": "string" }
+                    },
+                    "required": ["start", "end", "title", "tag", "score", "reason"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        "required": ["highlights"],
+        "additionalProperties": false
+    });
+
+    let body = serde_json::json!({
+        "model": "claude-opus-4-8",
+        "max_tokens": 8000,
+        "system": system,
+        "messages": [{ "role": "user", "content": user }],
+        "output_config": { "format": { "type": "json_schema", "schema": schema } }
+    });
+
+    let client = reqwest::Client::new();
+    let resp = client
+        .post("https://api.anthropic.com/v1/messages")
+        .header("x-api-key", key)
+        .header("anthropic-version", "2023-06-01")
+        .header("content-type", "application/json")
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Couldn't reach Claude: {e}"))?;
+
+    let status = resp.status();
+    let val: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("Claude sent an unreadable response: {e}"))?;
+
+    if !status.is_success() {
+        let msg = val["error"]["message"].as_str().unwrap_or("unknown error");
+        return Err(format!("Claude API error: {msg}"));
+    }
+
+    let text = val["content"]
+        .as_array()
+        .and_then(|arr| arr.iter().find(|b| b["type"] == "text"))
+        .and_then(|b| b["text"].as_str())
+        .ok_or("Claude returned no highlights.")?;
+
+    let parsed: serde_json::Value = serde_json::from_str(text)
+        .map_err(|e| format!("Couldn't parse the highlights: {e}"))?;
+
+    let mut out: Vec<Highlight> = Vec::new();
+    if let Some(arr) = parsed["highlights"].as_array() {
+        for h in arr {
+            let start = h["start"].as_f64().unwrap_or(0.0).max(0.0);
+            let end = h["end"].as_f64().unwrap_or(0.0).min(duration.max(start + 1.0));
+            if end <= start {
+                continue;
+            }
+            out.push(Highlight {
+                start,
+                end,
+                title: h["title"].as_str().unwrap_or("Clip").to_string(),
+                tag: h["tag"].as_str().unwrap_or("Mixed").to_string(),
+                score: h["score"].as_i64().unwrap_or(0),
+                reason: h["reason"].as_str().unwrap_or("").to_string(),
+            });
+        }
+    }
+    out.sort_by(|a, b| b.score.cmp(&a.score));
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -610,7 +777,10 @@ pub fn run() {
             export_clip,
             make_proxy,
             save_text_file,
-            read_text_file
+            read_text_file,
+            set_api_key,
+            has_api_key,
+            find_highlights
         ])
         .run(tauri::generate_context!())
         .expect("error while running Clipwell");

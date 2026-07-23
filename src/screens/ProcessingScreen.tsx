@@ -13,27 +13,32 @@ type Phase = "extracting-audio" | "transcribing" | "done" | "error";
 
 export default function ProcessingScreen({
   media,
+  cached,
   onBack,
-  onEdit,
+  onTranscript,
+  onFindHighlights,
+  onEditWhole,
 }: {
   media: MediaInfo;
+  cached?: Transcript;
   onBack: () => void;
-  onEdit: (transcript: Transcript) => void;
+  onTranscript: (t: Transcript) => void;
+  onFindHighlights: () => void;
+  onEditWhole: () => void;
 }) {
-  const [phase, setPhase] = useState<Phase>("extracting-audio");
+  const [phase, setPhase] = useState<Phase>(cached ? "done" : "extracting-audio");
   const [pct, setPct] = useState(0);
-  const [transcript, setTranscript] = useState<Transcript | null>(null);
+  const [transcript, setTranscript] = useState<Transcript | null>(cached ?? null);
   const [error, setError] = useState<string | null>(null);
   const started = useRef(false);
 
   useEffect(() => {
-    // React 18 StrictMode mounts effects twice in dev — run the pipeline once.
     if (started.current) return;
     started.current = true;
+    if (cached) return; // already transcribed — just show it
 
     let unStage: (() => void) | undefined;
     let unProg: (() => void) | undefined;
-
     onStage((s: Stage) => setPhase(s)).then((u) => (unStage = u));
     onTranscribeProgress((p) => setPct(p)).then((u) => (unProg = u));
 
@@ -43,6 +48,7 @@ export default function ProcessingScreen({
         const t = await transcribe(audioPath);
         setTranscript(t);
         setPhase("done");
+        onTranscript(t);
       } catch (e) {
         setError(String(e));
         setPhase("error");
@@ -53,19 +59,19 @@ export default function ProcessingScreen({
       if (unStage) unStage();
       if (unProg) unProg();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [media.path]);
 
   const audioDone = phase !== "extracting-audio";
-  const transcribeDone = phase === "done";
 
   return (
     <div className="screen">
       <section className="pad">
-        <p className="lbl">{transcribeDone ? "Transcript" : "Analyzing"}</p>
+        <p className="lbl">{phase === "done" ? "Transcript" : "Analyzing"}</p>
         <h2 className="t">{media.name}</h2>
         <p className="sub">Runs entirely on your machine.</p>
 
-        {phase !== "done" && (
+        {phase !== "done" && phase !== "error" && (
           <div className="proccard">
             <div className="procstep">
               <span className={"st-ic " + (audioDone ? "done" : "now")}>
@@ -80,24 +86,13 @@ export default function ProcessingScreen({
             </div>
 
             <div className="procstep">
-              <span
-                className={
-                  "st-ic " +
-                  (phase === "transcribing" ? "now" : audioDone ? "wait" : "wait")
-                }
-              >
+              <span className={"st-ic " + (phase === "transcribing" ? "now" : "wait")}>
                 <SparklesIcon size={16} />
               </span>
               <div className="st-body">
                 <div className="st-head">
                   <b>Transcribe speech</b>
-                  <span>
-                    {phase === "transcribing"
-                      ? `${pct}%`
-                      : audioDone
-                        ? "starting…"
-                        : "queued"}
-                  </span>
+                  <span>{phase === "transcribing" ? `${pct}%` : audioDone ? "starting…" : "queued"}</span>
                 </div>
                 {phase === "transcribing" && (
                   <div className="bar">
@@ -125,14 +120,17 @@ export default function ProcessingScreen({
               <button className="btn" onClick={onBack}>
                 Start over
               </button>
-              <button className="btn primary" onClick={() => onEdit(transcript)}>
-                Edit clip <ArrowRightIcon size={15} />
+              <button className="btn" onClick={onEditWhole}>
+                Edit whole clip
+              </button>
+              <button className="btn primary" onClick={onFindHighlights}>
+                <SparklesIcon size={15} /> Find highlights <ArrowRightIcon size={15} />
               </button>
             </div>
           </>
         )}
 
-        {(phase === "error" || (!transcript && phase === "done")) && (
+        {phase === "error" && (
           <div className="actions" style={{ marginTop: 16 }}>
             <button className="btn" onClick={onBack}>
               Start over

@@ -179,6 +179,31 @@ export async function openProject(): Promise<Project | null> {
   return JSON.parse(text) as Project;
 }
 
+// --- settings + auto-highlights ---------------------------------------------
+
+export async function setApiKey(key: string): Promise<void> {
+  await invoke("set_api_key", { key });
+}
+
+export async function hasApiKey(): Promise<boolean> {
+  return await invoke<boolean>("has_api_key");
+}
+
+export interface Highlight {
+  start: number;
+  end: number;
+  title: string;
+  tag: string;
+  score: number;
+  reason: string;
+}
+
+/** Ask Claude to pick clip-worthy moments from the transcript. */
+export async function findHighlights(t: Transcript, duration: number): Promise<Highlight[]> {
+  const segments = t.segments.map((s) => ({ start: s.start, end: s.end, text: s.text }));
+  return await invoke<Highlight[]>("find_highlights", { segments, duration });
+}
+
 // --- formatting helpers -----------------------------------------------------
 
 export function formatSize(bytes: number): string {

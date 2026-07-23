@@ -126,7 +126,7 @@ clipwell/
 - **Phase 0 — Import shell** ✅
 - **Phase 1 — Transcription** ✅ — bundled `ffmpeg`/`ffprobe`, audio extraction, local Whisper transcription with timestamps.
 - **Phase 2 — Editor + export** ✅ — trim in/out on a timeline, 9:16 reframe, karaoke captions burned from word timestamps, export to MP4 (`export_clip`), a preview proxy for smooth editing, "New clip" navigation, and save/resume `.clipwell.json` project files. Split-to-remove-middle is a planned follow-up.
-- **Phase 3** — auto-highlights (audio-energy + scene detection + Claude transcript analysis); batch export.
+- **Phase 3 — Auto-highlights** ✅ — Claude (`claude-opus-4-8`) reads the transcript and ranks clip-worthy moments (`find_highlights`); pick one to open the editor pre-trimmed. API key stored locally via Settings. Audio-energy/scene-detection signals and batch export are planned follow-ups.
 - **Phase 4** — auto-reframe (face tracking), media library, music/voice-over tracks, polish.
 
 ## Design

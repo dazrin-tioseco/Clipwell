@@ -216,7 +216,14 @@ export default function EditorScreen({
                   </>
                 )}
                 {captionsOn && currentSeg && (
-                  <div className="cap-live" style={{ fontSize: `${Math.max(11, boxW * 0.055 * fontScale)}px` }}>
+                  <div
+                    className="cap-live"
+                    style={{
+                      left: `${leftFrac * 100}%`,
+                      width: `${fracW * 100}%`,
+                      fontSize: `${Math.max(9, boxW * fracW * 0.055 * fontScale)}px`,
+                    }}
+                  >
                     {currentSeg.words.length > 0 ? (
                       currentSeg.words.map((w, i) => {
                         const active = current >= w.start && current < w.end;

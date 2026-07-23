@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type PointerEvent,
+  type WheelEvent,
 } from "react";
 import {
   fileSrc,
@@ -148,6 +149,12 @@ export default function EditorScreen({
     dragRef.current = null;
   }
 
+  function onWheelZoom(e: WheelEvent<HTMLDivElement>) {
+    // Scroll up = zoom in (smaller crop fraction); down = zoom out.
+    const factor = e.deltaY > 0 ? 1.1 : 1 / 1.1;
+    setZoom((z) => clamp(z * factor, MIN_ZOOM, 1));
+  }
+
   // --- transport / timeline -------------------------------------------------
   const dur = duration || outPt || 1;
   const toPct = (t: number) => `${(Math.min(t, dur) / dur) * 100}%`;
@@ -267,7 +274,7 @@ export default function EditorScreen({
         <main className="ed-main">
           <div className="videostage">
             {videoSrc ? (
-              <div className="videobox" ref={boxRef}>
+              <div className="videobox" ref={boxRef} onWheel={onWheelZoom}>
                 <video
                   ref={videoRef}
                   src={fileSrc(videoSrc)}
@@ -296,18 +303,20 @@ export default function EditorScreen({
                   <div className="crop-handle br" onPointerDown={startResize} />
                   {captionsOn && currentSeg && (
                     <div className="cap-live" style={{ fontSize: `${capFont}px` }}>
-                      {currentSeg.words.length > 0 ? (
-                        currentSeg.words.map((w, i) => {
-                          const active = current >= w.start && current < w.end;
-                          return (
-                            <span key={i} className={active ? "hl" : ""} style={active ? { color } : undefined}>
-                              {w.text}{" "}
-                            </span>
-                          );
-                        })
-                      ) : (
-                        <span>{currentSeg.text}</span>
-                      )}
+                      <div className="cap-text">
+                        {currentSeg.words.length > 0 ? (
+                          currentSeg.words.map((w, i) => {
+                            const active = current >= w.start && current < w.end;
+                            return (
+                              <span key={i} className={active ? "hl" : ""} style={active ? { color } : undefined}>
+                                {w.text}{" "}
+                              </span>
+                            );
+                          })
+                        ) : (
+                          <span>{currentSeg.text}</span>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>

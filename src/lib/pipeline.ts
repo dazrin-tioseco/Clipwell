@@ -52,6 +52,19 @@ export function fileSrc(path: string): string {
   return convertFileSrc(path);
 }
 
+/**
+ * Build a small, webview-playable H.264 MP4 for editing preview. The webview
+ * can't demux many capture formats (e.g. .mkv), so we preview a proxy while
+ * still exporting from the original file.
+ */
+export async function makeProxy(path: string): Promise<string> {
+  return await invoke<string>("make_proxy", { path });
+}
+
+export function onProxyProgress(cb: (pct: number) => void): Promise<UnlistenFn> {
+  return listen<number>("proxy:progress", (e) => cb(e.payload));
+}
+
 export async function extractAudio(path: string): Promise<string> {
   return await invoke<string>("extract_audio", { path });
 }

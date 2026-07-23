@@ -207,8 +207,8 @@ async fn transcribe(
 
     let (mut rx, _child) = cmd
         .args([
-            "-m", &model.to_string_lossy(), "-f", &audio_path, "-oj", "-of", &out_base_str,
-            "-pp", "--split-on-word",
+            "-m", &model.to_string_lossy(), "-f", &audio_path, "-oj", "-ojf", "-of",
+            &out_base_str, "-pp", "--split-on-word",
         ])
         .spawn()
         .map_err(|e| format!("whisper-cli failed to start: {e}"))?;
@@ -265,18 +265,36 @@ fn parse_whisper_json(raw: &[u8]) -> Result<Transcript, String> {
             let end = item["offsets"]["to"].as_f64().unwrap_or(0.0) / 1000.0;
             let text = item["text"].as_str().unwrap_or("").trim().to_string();
 
-            let mut words = Vec::new();
+            // Whisper emits sub-word tokens; word-initial tokens carry a leading
+            // space. Merge tokens into whole words, keeping first/last timings.
+            let mut words: Vec<Word> = Vec::new();
             if let Some(tokens) = item["tokens"].as_array() {
+                let mut cur_text = String::new();
+                let mut cur_start = 0.0;
+                let mut cur_end = 0.0;
+                let mut have = false;
                 for tok in tokens {
                     let t = tok["text"].as_str().unwrap_or("");
                     if t.trim().is_empty() || t.starts_with("[_") {
                         continue;
                     }
-                    words.push(Word {
-                        start: tok["offsets"]["from"].as_f64().unwrap_or(0.0) / 1000.0,
-                        end: tok["offsets"]["to"].as_f64().unwrap_or(0.0) / 1000.0,
-                        text: t.trim().to_string(),
-                    });
+                    let from = tok["offsets"]["from"].as_f64().unwrap_or(0.0) / 1000.0;
+                    let to = tok["offsets"]["to"].as_f64().unwrap_or(0.0) / 1000.0;
+                    let starts_word = t.starts_with(' ') || t.starts_with('\u{2581}');
+                    if starts_word && have && !cur_text.trim().is_empty() {
+                        words.push(Word { start: cur_start, end: cur_end, text: cur_text.trim().to_string() });
+                        cur_text.clear();
+                        have = false;
+                    }
+                    if !have {
+                        cur_start = from;
+                        have = true;
+                    }
+                    cur_text.push_str(t);
+                    cur_end = to;
+                }
+                if have && !cur_text.trim().is_empty() {
+                    words.push(Word { start: cur_start, end: cur_end, text: cur_text.trim().to_string() });
                 }
             }
 
@@ -373,6 +391,70 @@ async fn export_clip(app: AppHandle, params: ExportParams) -> Result<String, Str
     Ok(params.out_path.clone())
 }
 
+// ---------------------------------------------------------------------------
+// make_proxy — a small H.264 MP4 the webview can actually play, for editing.
+// The original file is still used for export; this is preview-only.
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+async fn make_proxy(app: AppHandle, path: String) -> Result<String, String> {
+    let src = Path::new(&path);
+    let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("clip");
+    let out = std::env::temp_dir().join(format!("clipwell_proxy_{stem}.mp4"));
+    let out_str = out.to_string_lossy().to_string();
+
+    let cmd = app
+        .shell()
+        .sidecar("ffmpeg")
+        .map_err(|e| format!("Couldn't locate the bundled ffmpeg: {e}"))?;
+
+    let (mut rx, _child) = cmd
+        .args([
+            "-y", "-i", &path,
+            "-vf", "scale=-2:540",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
+            "-c:a", "aac", "-b:a", "128k",
+            "-movflags", "+faststart",
+            &out_str,
+        ])
+        .spawn()
+        .map_err(|e| format!("ffmpeg failed to start: {e}"))?;
+
+    let mut total = 0.0;
+    let mut tail = String::new();
+    while let Some(event) = rx.recv().await {
+        match event {
+            CommandEvent::Stderr(bytes) => {
+                let line = String::from_utf8_lossy(&bytes);
+                if total == 0.0 {
+                    if let Some(d) = parse_duration(&line) {
+                        total = d;
+                    }
+                }
+                if total > 0.0 {
+                    if let Some(t) = parse_ffmpeg_time(&line) {
+                        let pct = ((t / total) * 100.0).clamp(0.0, 100.0) as u32;
+                        app.emit("proxy:progress", pct).ok();
+                    }
+                }
+                tail.push_str(&line);
+                if tail.len() > 4000 {
+                    tail = tail.split_off(tail.len() - 2000);
+                }
+            }
+            CommandEvent::Terminated(payload) => {
+                if payload.code != Some(0) {
+                    return Err(format!("Couldn't build the preview: {}", tail.trim()));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    app.emit("proxy:progress", 100u32).ok();
+    Ok(out_str)
+}
+
 /// Compute an even-numbered 9:16 crop rectangle and its offset.
 fn compute_crop(w: u32, h: u32, pos: f64) -> (u32, u32, u32, u32) {
     let target = 9.0 / 16.0;
@@ -407,6 +489,20 @@ fn parse_ffmpeg_time(line: &str) -> Option<f64> {
     let ts: String = rest.chars().skip_while(|c| c.is_whitespace())
         .take_while(|c| !c.is_whitespace()).collect();
     let parts: Vec<&str> = ts.split(':').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let h: f64 = parts[0].parse().ok()?;
+    let m: f64 = parts[1].parse().ok()?;
+    let s: f64 = parts[2].parse().ok()?;
+    Some(h * 3600.0 + m * 60.0 + s)
+}
+
+fn parse_duration(line: &str) -> Option<f64> {
+    let idx = line.find("Duration:")?;
+    let rest = &line[idx + "Duration:".len()..];
+    let ts: String = rest.trim_start().chars().take_while(|c| *c != ',').collect();
+    let parts: Vec<&str> = ts.trim().split(':').collect();
     if parts.len() != 3 {
         return None;
     }
@@ -520,7 +616,8 @@ pub fn run() {
             probe_media,
             extract_audio,
             transcribe,
-            export_clip
+            export_clip,
+            make_proxy
         ])
         .run(tauri::generate_context!())
         .expect("error while running Clipwell");

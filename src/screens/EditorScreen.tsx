@@ -1,10 +1,19 @@
-import { useMemo, useRef, useState, type PointerEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent,
+  type CSSProperties,
+} from "react";
 import {
   fileSrc,
   allWords,
   exportClip,
   onExportProgress,
   pickSavePath,
+  makeProxy,
+  onProxyProgress,
   formatTimecode,
 } from "../lib/pipeline";
 import type { MediaInfo, Transcript } from "../lib/pipeline";
@@ -45,6 +54,28 @@ export default function EditorScreen({
   const [done, setDone] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [drag, setDrag] = useState<null | "in" | "out">(null);
+
+  // Webview-playable preview proxy (original stays untouched for export).
+  const [proxy, setProxy] = useState<string | null>(null);
+  const [proxyPct, setProxyPct] = useState(0);
+  const [proxyErr, setProxyErr] = useState<string | null>(null);
+  const proxyStarted = useRef(false);
+
+  useEffect(() => {
+    if (proxyStarted.current) return;
+    proxyStarted.current = true;
+    let un: (() => void) | undefined;
+    onProxyProgress(setProxyPct).then((u) => (un = u));
+    makeProxy(media.path)
+      .then(setProxy)
+      .catch((e) => setProxyErr(String(e)));
+    return () => {
+      if (un) un();
+    };
+  }, [media.path]);
+
+  // Play the proxy if ready; fall back to the original if the proxy failed.
+  const videoSrc = proxy ?? (proxyErr ? media.path : null);
 
   const dur = duration || outPt || 1;
   const toPct = (t: number) => `${(Math.min(t, dur) / dur) * 100}%`;
@@ -142,45 +173,58 @@ export default function EditorScreen({
     <div className="editor">
       <div className="ed-top">
         <main className="ed-main">
-          <div className="videobox">
-            <video
-              ref={videoRef}
-              src={fileSrc(media.path)}
-              onTimeUpdate={onTimeUpdate}
-              onPlay={() => setPlaying(true)}
-              onPause={() => setPlaying(false)}
-              onClick={togglePlay}
-            />
-            {fracW < 1 && (
-              <>
-                <div className="crop-shade" style={{ left: 0, width: `${leftFrac * 100}%` }} />
-                <div
-                  className="crop-shade"
-                  style={{ right: 0, width: `${(1 - leftFrac - fracW) * 100}%` }}
-                />
-                <div
-                  className="crop-frame"
-                  style={{ left: `${leftFrac * 100}%`, width: `${fracW * 100}%` }}
-                />
-              </>
-            )}
-            {captionsOn && currentSeg && (
-              <div className="cap-live">
-                {currentSeg.words.length > 0 ? (
-                  currentSeg.words.map((w, i) => {
-                    const active = current >= w.start && current < w.end;
-                    return (
-                      <span key={i} className={active ? "hl" : ""} style={active ? { color } : undefined}>
-                        {w.text}{" "}
-                      </span>
-                    );
-                  })
-                ) : (
-                  <span>{currentSeg.text}</span>
-                )}
+          {videoSrc ? (
+            <div className="videobox">
+              <video
+                ref={videoRef}
+                src={fileSrc(videoSrc)}
+                onTimeUpdate={onTimeUpdate}
+                onPlay={() => setPlaying(true)}
+                onPause={() => setPlaying(false)}
+                onClick={togglePlay}
+              />
+              {fracW < 1 && (
+                <>
+                  <div className="crop-shade" style={{ left: 0, width: `${leftFrac * 100}%` }} />
+                  <div
+                    className="crop-shade"
+                    style={{ right: 0, width: `${(1 - leftFrac - fracW) * 100}%` }}
+                  />
+                  <div
+                    className="crop-frame"
+                    style={{ left: `${leftFrac * 100}%`, width: `${fracW * 100}%` }}
+                  />
+                </>
+              )}
+              {captionsOn && currentSeg && (
+                <div className="cap-live" style={{ "--cap": fontScale } as CSSProperties}>
+                  {currentSeg.words.length > 0 ? (
+                    currentSeg.words.map((w, i) => {
+                      const active = current >= w.start && current < w.end;
+                      return (
+                        <span key={i} className={active ? "hl" : ""} style={active ? { color } : undefined}>
+                          {w.text}{" "}
+                        </span>
+                      );
+                    })
+                  ) : (
+                    <span>{currentSeg.text}</span>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="preparing">
+              <div className="spinner" />
+              <p className="lbl" style={{ margin: 0 }}>Preparing preview</p>
+              <div className="bar" style={{ width: 220 }}>
+                <i style={{ width: `${Math.max(4, proxyPct)}%` }} />
               </div>
-            )}
-          </div>
+              <p className="sub" style={{ margin: 0, fontSize: 11 }}>
+                Transcoding a lightweight copy for smooth editing…
+              </p>
+            </div>
+          )}
 
           <div className="transport">
             <span className="tc">{formatTimecode(current)}</span>

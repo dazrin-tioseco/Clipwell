@@ -537,6 +537,35 @@ h2.t {
   border: 1px solid var(--glass-brd);
   background: #000;
   line-height: 0;
+  container-type: inline-size;
+}
+
+.preparing {
+  width: min(100%, 420px);
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--glass);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.spinner {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 3px solid var(--line-2);
+  border-top-color: var(--accent);
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .videobox video {
@@ -576,7 +605,7 @@ h2.t {
 
 .cap-live span {
   font-weight: 700;
-  font-size: clamp(13px, 2.3vw, 20px);
+  font-size: calc(var(--cap, 1) * 4.6cqw);
   color: #fff;
   -webkit-text-stroke: 0.5px rgba(8, 40, 55, 0.55);
 }
